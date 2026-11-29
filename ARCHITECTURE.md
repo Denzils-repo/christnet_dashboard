@@ -92,10 +92,10 @@ Let's trace real `r/ChristUniversity` post **`1w3k0x4`** from `data/posts.parque
    - `flair`: `"Delhi-NCR"`, `item_type`: `"post"`, `reply_to`: `None`
 3. **Topic clustering (`fit_topic_model` in `app.py`):**
    - `TfidfVectorizer` removes stop words/noise and scores words like `attendance`, `subject`, `midsem`.
-   - `KMeans` (`k=10`, `silhouette=0.0554`) assigns it to cluster **`attendance / fine / clubs`**.
+   - `KMeans` assigns it to a cluster whose name is generated automatically from the top 3 TF-IDF terms (e.g. `attendance / fine / clubs` at time of writing; exact cluster labels can vary slightly across library versions).
 4. **Where it appears on each tab:**
-   - **Tab 1 (Topic lifecycle):** Counted under `attendance / fine / clubs` in the weekly volume table and stacked area chart.
-   - **Tab 2 (Mood & activity):** Contributes `-0.0772` to the `2026-08-31` point on the daily sentiment line chart and the `(attendance / fine / pay, Delhi-NCR)` cell in the heatmap.
+   - **Tab 1 (Topic lifecycle):** Counted under its assigned topic cluster in the weekly volume table and stacked area chart.
+   - **Tab 2 (Mood & activity):** Contributes `-0.0772` to the `2026-08-31` point on the daily sentiment line chart and its topic's `Delhi-NCR` cell in the heatmap.
    - **Tab 3 (Discussion network):** Links replies to `t3_1w3k0x4`'s hashed `user_id` (`u_5240ade75766`), contributing to the anonymised **User reply network** (`User 1..40`, greedy modularity communities). *(Lesson learned: an earlier campus/programme network was dropped because comments inherit their post's label, making cross-group replies zero by construction.)*
    - **Tab 4 (Conversation health):** Counted as an answered question (`is_question=True`, `replies=2`, `first_reply_min=412.75`), and its `user_id` contributes to the participation concentration curve.
    - **Tab 5 (Community comparisons):** Adds +1 to the `Delhi-NCR` Negative segment in the 100% stacked mood mix and the posts-only chi-square + Cramér's V test.

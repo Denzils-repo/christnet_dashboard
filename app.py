@@ -541,10 +541,11 @@ with st.sidebar:
     if svg_path.exists():
         b64 = base64.b64encode(svg_path.read_bytes()).decode("ascii")
         st.markdown(
-            f"<div style='margin-bottom:8px;'><img src='data:image/svg+xml;base64,{b64}' "
+            f"<div style='margin-bottom:4px;'><img src='data:image/svg+xml;base64,{b64}' "
             "alt='CHRIST University' style='width:220px;max-width:100%;height:auto;display:block;'/></div>",
             unsafe_allow_html=True,
         )
+        st.caption("Student project, not affiliated with or endorsed by CHRIST University.")
         st.divider()
     st.subheader("Data Source")
     source_options = ["Real (Reddit archive)", "Demo (synthetic)"] if has_real else ["Demo (synthetic)"]
@@ -641,7 +642,12 @@ def dashboard() -> None:
             new_items, err, shared_chk, shared_ok, catching_up, retry_min = fetch_live_updates_shared(
                 last_utc, post_meta=post_meta, force=force_refresh
             )
-            st.session_state.live_err = err
+            is_cooldown = isinstance(err, str) and err.startswith("Checked ")
+            if is_cooldown:
+                st.session_state.cooldown_msg = err
+            else:
+                st.session_state.cooldown_msg = None
+                st.session_state.live_err = err
             st.session_state.catching_up = catching_up
             st.session_state.retry_min = retry_min
             st.session_state.last_checked_ist = shared_chk or now_ist()
@@ -651,6 +657,8 @@ def dashboard() -> None:
                 merged = pd.concat([df_full, new_items], ignore_index=True)
                 st.session_state.real_df = merged.drop_duplicates(subset=["post_id"], keep="last").sort_values("ts").reset_index(drop=True)
                 df_full = st.session_state.real_df
+        else:
+            st.session_state.cooldown_msg = None
         checked_ts = st.session_state.get("last_checked_ist") or now_ist()
 
     df = df_full[(df_full.ts >= pd.Timestamp(start)) & (df_full.programme.isin(progs))].reset_index(drop=True)
@@ -706,11 +714,13 @@ def dashboard() -> None:
 
     if not is_demo and st.session_state.get("catching_up"):
         st.info("Catching up on recent posts…")
+    if not is_demo and st.session_state.get("cooldown_msg"):
+        st.info(st.session_state.cooldown_msg)
     if not is_demo and st.session_state.get("live_err"):
         last_ok = st.session_state.get("last_success_ts")
         ok_txt = f" (last successful update: {last_ok:%I:%M:%S %p} IST)" if last_ok is not None else ""
         err_str = str(st.session_state.live_err)
-        if "retrying in" not in err_str and "please wait" not in err_str.lower() and live:
+        if "retrying in" not in err_str and live:
             err_str = f"{err_str.rstrip('.')} — retrying in {next_min} min."
         st.info(f"{err_str}{ok_txt}")
 

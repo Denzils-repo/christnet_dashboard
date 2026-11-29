@@ -2,7 +2,8 @@
 
 **MCA411-2 Python Programming · Component 3: Smart Dashboard Application Development**  
 Student: Denzil Deepak A (`2647216`) · CHRIST University  
-Live app: `<add after deploy>`
+Live app: https://christnet-dashboard.streamlit.app/  
+GitHub: https://github.com/Denzils-repo/christnet_dashboard
 
 ## What It Is
 ChristNet is an independent, **read-only student analytics dashboard** (not a social platform — no posting, feeds, or user accounts, and not officially affiliated with or endorsed by CHRIST University) that tracks how campus conversations on `r/ChristUniversity` evolve: topic lifecycles, sentiment trends, user reply networks, conversation health, and statistical mood comparisons.
@@ -26,7 +27,7 @@ ChristNet is an independent, **read-only student analytics dashboard** (not a so
 ---
 
 ## Method Summary
-- **Topic Discovery (`Tab 1: Topic lifecycle`):** Fit on **posts only** using `TfidfVectorizer` (custom campus/Reddit noise-word filter) → `TruncatedSVD(50)` + `Normalizer` (LSA) → `KMeans` at `k=8` (selected via 5-seed Adjusted Rand Index stability `0.5900`). Comments inherit their parent post's topic via `reply_to`. Weekly stages (`Emerging`, `Peaking`, `Fading`, `Dormant`, `Evergreen`, `Too few to tell`) include a minimum-volume guard.
+- **Topic Discovery (`Tab 1: Topic lifecycle`):** Fit on **posts only** using `TfidfVectorizer` (custom campus/Reddit noise-word filter) → `TruncatedSVD(50)` + `Normalizer` (LSA) → `KMeans` at `k=8` (selected via 5-seed Adjusted Rand Index stability `0.5900`). Topic names are generated automatically from the top 3 terms per cluster and can vary slightly between runs/library versions. Comments inherit their parent post's topic via `reply_to`. Weekly stages (`Emerging`, `Peaking`, `Fading`, `Dormant`, `Evergreen`, `Too few to tell`) include a minimum-volume guard.
 - **Mood & Activity (`Tab 2: Mood & activity`):** `0.5 * whole-post + 0.5 * mean(sentence)` VADER compound score with a 13-term campus/Hinglish lexicon (`cooked`, `backlog`, `detained`, `chill`, `maza`, etc.), contextual `"fine"` replacement near attendance, and a `-0.30` cap on attendance-trouble (`<75%`/detained/condonation) posts. Includes a 7-day rolling average, topic × group heatmap (`<5` items greyed out), and 12-hour IST hour × weekday heatmap.
 - **User Reply Network (`Tab 3: Discussion network`):** Directed/undirected `networkx` graph of user-to-user replies (`reply_to` → parent `user_id`, top 40 users labelled `User 1–40`, sized by replies received, coloured by `greedy_modularity_communities`).
 - **Conversation Health (`Tab 4`):** Unanswered question rate, median time to first reply, reply-time histogram, participation concentration (Lorenz curve), and unanswered questions by topic.

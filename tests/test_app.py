@@ -35,12 +35,14 @@ def test_open_refresh_cooldown_and_shared_sessions():
         assert not at1.exception, f"Real+live failed: {at1.exception}"
         assert mock_get.call_count == 2, f"Expected 2 GETs on open, got {mock_get.call_count}"
 
-        # 2. Pressing Refresh now twice within 30s makes NO extra API calls
+        # 2. Pressing Refresh now twice within 30s makes NO extra API calls and keeps Live header
         at1.sidebar.button[0].click().run()
         assert not at1.exception
         assert mock_get.call_count == 2, "Refresh within 30s should not hit API"
         info_txt = " ".join(i.value for i in at1.info)
         assert "please wait" in info_txt.lower(), f"Expected cooldown notice, got: {info_txt}"
+        hdr = " ".join(m.value for m in at1.markdown)
+        assert "last post" in hdr and "live check failed" not in hdr, f"Cooldown must keep Live header, got: {hdr}"
 
         at1.sidebar.button[0].click().run()
         assert not at1.exception

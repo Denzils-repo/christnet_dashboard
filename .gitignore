@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+*.bak*
+.skills-cache/
+.skills-loaded.json
+.streamlit/secrets.toml
+.DS_Store
+/screenshots/
+*.jsonl
+*.json
+!calendar.json
+C3-AssignmentTitle.csv
+CONTEXT.md
+VIVA.md
+output-onlinepngtools.png
+assets/christ_logo.png

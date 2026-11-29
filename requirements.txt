@@ -1,0 +1,11 @@
+streamlit>=1.37,<2
+pandas>=2.2,<4
+numpy>=2.0,<3
+pyarrow>=18.0
+plotly>=5.24
+networkx>=3.3
+scikit-learn>=1.5
+scipy>=1.14
+vaderSentiment==3.3.2
+feedparser==6.0.14
+requests>=2.32

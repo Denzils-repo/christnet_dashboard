@@ -86,6 +86,33 @@ _ATT_TROUBLE_RE = re.compile(
 _PCT_UNDER_75_RE = re.compile(r"\b(?:[0-6]?\d|7[0-4])(?:\.\d+)?\s*%")
 _SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 
+_PROFANITY_WORDS = (
+    "fuck", "fucking", "fucker", "fucked", "motherfucker",
+    "shit", "shitty", "bullshit", "bitch", "bitches",
+    "asshole", "bastard", "dick", "pussy", "cunt", "whore", "slut", "wtf",
+    "bc", "mc", "bsdk", "bhosdike", "madarchod", "behenchod",
+    "chutiya", "chutiye", "chut", "gaand", "gandu",
+    "harami", "haramkhor", "kamina", "kamine", "kutta", "kutti",
+    "randi", "saala", "saale", "lauda", "lawda", "lodu",
+)
+_PROFANITY_RE = re.compile(r"\b(?:" + "|".join(_PROFANITY_WORDS) + r")\b", re.I)
+
+
+def mask_profanity(text: str) -> str:
+    """Display-only profanity masking: keeps first letter, replaces rest with asterisks."""
+    return _PROFANITY_RE.sub(lambda m: m.group(0)[0] + "*" * (len(m.group(0)) - 1), str(text))
+
+
+def format_excerpt(text: str, max_chars: int = 100) -> str:
+    """Format a display-only excerpt (~100 chars) and hide heavily profane posts (>2 masked words)."""
+    clean = " ".join(str(text).split())
+    masked, n_hits = _PROFANITY_RE.subn(lambda m: m.group(0)[0] + "*" * (len(m.group(0)) - 1), clean)
+    if n_hits > 2:
+        return "[post hidden: profanity]"
+    if len(masked) <= max_chars:
+        return masked
+    return masked[: max_chars - 1].rstrip() + "…"
+
 PII_RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[email]"),
     (re.compile(r"https?://\S+|www\.\S+", re.I), "[url]"),

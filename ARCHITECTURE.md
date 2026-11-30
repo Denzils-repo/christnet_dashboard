@@ -43,6 +43,7 @@
 - `infer_programme(text)` — Checks text against keyword patterns (BBA, BCom, BCA, MCA, Law, etc.) to guess the student's academic programme. **In:** text string. **Out:** programme label or `"Unspecified"`.
 - `_norm_id(raw_id, prefix)` — Adds Reddit's standard `t3_` (post) or `t1_` (comment) prefix if missing so parent-child reply links always match. **In:** raw ID, prefix. **Out:** normalized ID string or `None`.
 - `redact_pii(text)` — Replaces emails, URLs, phone numbers, 10+ digit numbers, register numbers, and `u/`/`@` handles with `[email]`, `[url]`, `[phone]`, `[id]`, `[handle]` so no PII reaches the dashboard. **In:** text string. **Out:** redacted string.
+- `mask_profanity(text)` / `format_excerpt(text, max_chars)` — Display-only masking of a curated English + Hinglish profanity list (`f***`), truncating excerpts to ~100 chars and hiding posts with >2 masked words (`[post hidden: profanity]`) without modifying stored data or analysis. **In:** text string. **Out:** masked excerpt string.
 - `_clean_text(s)` — Strips whitespace, turns `[deleted]`/`[removed]`/`NaN` into an empty string, and runs `redact_pii`. **In:** raw cell value. **Out:** clean redacted string.
 - `normalize_posts(raw, salt)` — Filters out deleted authors/empty posts, converts UTC timestamps to naive IST, hashes users, and computes sentiment and programme. **In:** raw posts DataFrame. **Out:** dashboard-schema DataFrame.
 - `normalize_comments(raw, post_meta, salt)` — Does the same for comments, links `reply_to` to parent IDs, and inherits the parent post's programme/flair if the comment didn't mention one. **In:** raw comments DataFrame + optional posts metadata. **Out:** dashboard-schema DataFrame.
@@ -140,3 +141,6 @@ Let's trace real `r/ChristUniversity` post **`1w3k0x4`** from `data/posts.parque
 - **Two cache layers:**
   - `@st.cache_data`: Caches `load_archive_data()` (keyed by Parquet file mtime) and Google News RSS (`ttl=300`).
   - `@st.cache_resource`: Caches the fitted TF-IDF + LSA(50) + KMeans model once from the snapshot (keyed by `topic_refit_n`, so it only refits when `"Re-fit topics"` is clicked).
+
+### Content and Privacy Note
+- Usernames are salted-hashed (`u_<12 hex>`), and profanity masking (`mask_profanity` / `format_excerpt`) is display-only so it never alters topic clustering or VADER sentiment. A curated word list has limits (novel slang/typos may not match), and displayed excerpts are public Reddit text that may be searchable.

@@ -15,7 +15,15 @@ from streamlit.testing.v1 import AppTest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from data_loader import fetch_live_updates, fetch_live_updates_shared, now_ist, reset_live_cache  # noqa: E402
+from data_loader import (  # noqa: E402
+    fetch_live_updates,
+    fetch_live_updates_shared,
+    format_excerpt,
+    mask_profanity,
+    now_ist,
+    reset_live_cache,
+    score_sentiment,
+)
 
 
 def _mock_empty_get(*args, **kwargs):
@@ -205,6 +213,28 @@ def test_catchup_3day_gap_slow_api():
     print(f"PASS: test_catchup_3day_gap_slow_api (fetched {len(df1)} items oldest-first, catching_up={catching_up1})")
 
 
+def test_mask_profanity_and_excerpts():
+    # Case, punctuation, and Hinglish masking
+    assert mask_profanity("FUCK! That bullshit, really?") == "F***! That b*******, really?"
+    assert mask_profanity("Bhai ye chutiya rule kya hai bc.") == "Bhai ye c****** rule kya hai b*."
+    # Non-profane text (including substrings like class/pass/assessment) is unchanged
+    clean = "Midsem timetable and class assessment pass criteria for BBA"
+    assert mask_profanity(clean) == clean
+    # Heavily profane (>2 masked words) is hidden
+    heavy = "fuck this shit and bullshit"
+    assert format_excerpt(heavy) == "[post hidden: profanity]"
+    # Length capped around ~100 chars
+    long_txt = "Campus " * 30
+    assert len(format_excerpt(long_txt, max_chars=100)) <= 100
+    # Analysis polarity is identical before/after (display-only filter never alters scoring)
+    raw = "This fucking attendance rule is shit"
+    pol_before = score_sentiment(raw)
+    _ = mask_profanity(raw)
+    pol_after = score_sentiment(raw)
+    assert pol_before == pol_after
+    print("PASS: test_mask_profanity_and_excerpts")
+
+
 if __name__ == "__main__":
     test_open_refresh_cooldown_and_shared_sessions()
     test_real_api_timeout_fallback()
@@ -212,4 +242,5 @@ if __name__ == "__main__":
     test_demo_mode()
     test_live_item_redacted_and_hashed()
     test_catchup_3day_gap_slow_api()
+    test_mask_profanity_and_excerpts()
     print("ALL TESTS PASSED!")

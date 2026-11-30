@@ -25,8 +25,10 @@ from sklearn.preprocessing import Normalizer
 from data_loader import (
     DATA_DIR,
     fetch_live_updates_shared,
+    format_excerpt,
     load_archive_data,
     load_uploaded_dump,
+    mask_profanity,
     now_ist,
     score_sentiment,
 )
@@ -797,7 +799,7 @@ def dashboard() -> None:
             latest_items = posts_df.sort_values("ts", ascending=False).head(5)
             feed_html = []
             for _, lrow in latest_items.iterrows():
-                snip = html.escape(" ".join(str(lrow.text).split())[:120])
+                snip = html.escape(format_excerpt(lrow.text, max_chars=100))
                 flair_lbl = html.escape(str(lrow.flair))
                 feed_html.append(
                     f"<div class='cn-feed-item'>"
@@ -838,7 +840,7 @@ def dashboard() -> None:
             if not ex_posts.empty:
                 with st.expander(f"Example posts: {t_name}"):
                     for _, erow in ex_posts.iterrows():
-                        snippet = " ".join(str(erow.text).split())[:220]
+                        snippet = format_excerpt(erow.text, max_chars=100)
                         st.markdown(f"- `{erow.ts:%d %b %I:%M %p}` ({erow.flair}): {snippet}")
 
     with tabs[1]:
@@ -899,7 +901,9 @@ def dashboard() -> None:
                 nc1, nc2 = st.columns(2)
                 nc1.metric("Headlines fetched", len(ndf))
                 nc2.metric("Mean headline mood", f"{ndf.polarity.mean():+.2f}")
-                ndf_disp = ndf[["title", "published", "polarity"]].rename(
+                ndf_disp = ndf[["title", "published", "polarity"]].copy()
+                ndf_disp["title"] = ndf_disp["title"].map(mask_profanity)
+                ndf_disp = ndf_disp.rename(
                     columns={"title": "Headline", "published": "Published", "polarity": "Mood score"}
                 )
                 st.dataframe(ndf_disp, hide_index=True, width="stretch")

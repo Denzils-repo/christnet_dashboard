@@ -43,10 +43,11 @@ ChristNet is an independent, **read-only student analytics dashboard** (not a so
 
 ---
 
-## Privacy
+## Content and Privacy
 - Public `r/ChristUniversity` data only; `[deleted]`/`[removed]` authors are dropped.
 - All usernames are salted-hashed (`u_<12 hex>`) before storage or display (`HASH_SALT` in `.streamlit/secrets.toml`, never committed; random per-session salt if unset).
 - Text columns are scrubbed for PII (`[email]`, `[url]`, `[phone]`, `[id]`, `[handle]`) in both the committed snapshots and live/uploaded ingestion.
+- **Display-only profanity masking:** `mask_profanity()` / `format_excerpt()` masks a small curated English + Hinglish word list at display time (~100-char snippets; posts with >2 masked words show `[post hidden: profanity]`) without altering stored data, topics, or sentiment scores. Word lists have limits (misspellings or novel slang can slip through), and displayed excerpts come from public Reddit posts so they may still be searchable.
 
 ---
 

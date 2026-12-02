@@ -24,8 +24,10 @@ from sklearn.preprocessing import Normalizer
 
 from data_loader import (
     DATA_DIR,
+    build_comment_tree,
     fetch_live_updates_shared,
     format_excerpt,
+    format_full_post,
     load_archive_data,
     load_uploaded_dump,
     mask_profanity,
@@ -165,6 +167,124 @@ def _stage_pill(stage: str) -> str:
     }
     bg, fg = colors.get(stage, ("#F3F4F6", "#4B5563"))
     return f"<span class='cn-pill' style='background:{bg};color:{fg};'>{html.escape(stage)}</span>"
+
+
+def _mood_pill(mood: str) -> str:
+    colors = {
+        "Positive": ("#E6F4EA", "#1B4332"),
+        "Neutral": ("#F1F5F9", "#475569"),
+        "Negative": ("#FEE2E2", "#991B1B"),
+    }
+    bg, fg = colors.get(mood, ("#F3F4F6", "#4B5563"))
+    return f"<span class='cn-pill' style='background:{bg};color:{fg};'>{html.escape(mood)}</span>"
+
+
+def render_posts_explorer(df: pd.DataFrame, posts_df: pd.DataFrame) -> None:
+    """Full-screen paginated explorer for posts and their reply threads."""
+    top_c1, top_c2 = st.columns([4, 1])
+    top_c1.markdown("<h1 class='cn-title'>Posts explorer</h1>", unsafe_allow_html=True)
+    if top_c2.button("Back to dashboard", use_container_width=True):
+        st.session_state.explorer_open = False
+        st.rerun()
+
+    st.warning(
+        "Warning: this view shows original Reddit text and may contain strong language, "
+        "offensive content or personal details. Previews on the dashboard are masked."
+    )
+
+    topics = ["All"] + sorted(posts_df["topic"].dropna().unique().tolist())
+    moods = ["All", "Positive", "Neutral", "Negative"]
+    flairs = ["All"] + sorted(posts_df["flair"].dropna().unique().tolist())
+
+    f1, f2, f3, f4 = st.columns([1.2, 0.9, 1.0, 1.4])
+    sel_topic = f1.selectbox("Topic", topics, key="exp_topic")
+    sel_mood = f2.selectbox("Mood", moods, key="exp_mood")
+    sel_flair = f3.selectbox("Flair", flairs, key="exp_flair")
+    query = f4.text_input("Text search", value="", key="exp_query")
+    mask_on = st.toggle("Mask strong language", value=False, key="exp_mask")
+
+    sig = (sel_topic, sel_mood, sel_flair, query.strip().lower())
+    if st.session_state.get("explorer_filter_sig") != sig:
+        st.session_state.explorer_filter_sig = sig
+        st.session_state.explorer_page = 1
+
+    sub = posts_df.copy()
+    if sel_topic != "All":
+        sub = sub[sub["topic"] == sel_topic]
+    if sel_mood != "All":
+        sub = sub[sub["mood"].astype(str) == sel_mood]
+    if sel_flair != "All":
+        sub = sub[sub["flair"] == sel_flair]
+    if query.strip():
+        sub = sub[sub["text"].str.contains(query.strip(), case=False, na=False, regex=False)]
+    sub = sub.sort_values("ts", ascending=False).reset_index(drop=True)
+
+    per_page = 10
+    total_pages = max(1, (len(sub) + per_page - 1) // per_page)
+    page = max(1, min(int(st.session_state.get("explorer_page", 1)), total_pages))
+    st.session_state.explorer_page = page
+
+    p1, p2, p3 = st.columns([1, 2, 1])
+    if p1.button("Previous", disabled=(page <= 1), key="exp_prev", use_container_width=True):
+        st.session_state.explorer_page = max(1, page - 1)
+        st.rerun()
+    p2.markdown(
+        f"<div style='text-align:center;padding-top:6px;font-size:0.9rem;color:{MUTED};'>"
+        f"Page <strong>{page}</strong> of <strong>{total_pages}</strong> · {len(sub):,} posts</div>",
+        unsafe_allow_html=True,
+    )
+    if p3.button("Next", disabled=(page >= total_pages), key="exp_next", use_container_width=True):
+        st.session_state.explorer_page = min(total_pages, page + 1)
+        st.rerun()
+
+    if sub.empty:
+        st.info("No posts match the current filters.")
+        return
+
+    chunk = sub.iloc[(page - 1) * per_page : page * per_page]
+    for _, row in chunk.iterrows():
+        with st.container(border=True):
+            mood_lbl = str(row["mood"]) if pd.notna(row["mood"]) else "Neutral"
+            st.markdown(
+                f"<div class='cn-feed-meta' style='display:flex;flex-wrap:wrap;gap:8px;align-items:center;'>"
+                f"<span><strong>{row.ts:%d %b %Y %I:%M %p} IST</strong></span>"
+                f"<span>· Flair: {html.escape(str(row.flair))}</span>"
+                f"<span>· Topic: {html.escape(str(row.topic))}</span>"
+                f"<span>· Score: {int(row.score)}</span>"
+                f"{_mood_pill(mood_lbl)}</div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown(html.escape(format_full_post(row.text, mask=mask_on)).replace("\n", "  \n"))
+
+            thread = build_comment_tree(df, str(row.post_id), max_depth=3)
+            rep_n = int(row.num_comments) if "num_comments" in row.index and pd.notna(row.num_comments) else len(thread)
+            exp_lbl = (
+                f"Comments ({len(thread)} loaded; Reddit reports {rep_n})"
+                if len(thread) != rep_n
+                else f"Comments ({len(thread)})"
+            )
+            with st.expander(exp_lbl):
+                if not thread:
+                    st.caption("No comments in archive.")
+                else:
+                    show_key = f"exp_show_all_{row.post_id}"
+                    show_all = st.session_state.get(show_key, False)
+                    visible = thread if show_all else thread[:5]
+                    for c in visible:
+                        indent = int(c["depth"]) * 20
+                        c_txt = html.escape(format_full_post(c["text"], mask=mask_on)).replace("\n", "  \n")
+                        st.markdown(
+                            f"<div style='margin-left:{indent}px;padding:6px 0 6px 10px;"
+                            f"border-left:2px solid {BORDER};margin-bottom:4px;font-size:0.86rem;'>"
+                            f"<div class='cn-feed-meta'><strong>{html.escape(c['label'])}</strong> · "
+                            f"{c['ts']:%d %b %I:%M %p} IST · Score: {int(c['score'])}</div>"
+                            f"<div>{c_txt}</div></div>",
+                            unsafe_allow_html=True,
+                        )
+                    if len(thread) > 5 and not show_all:
+                        if st.button(f"Show all {len(thread)}", key=f"btn_{show_key}"):
+                            st.session_state[show_key] = True
+                            st.rerun()
 
 
 # ---------------------------------------------------------------- synthetic demo fallback
@@ -624,25 +744,29 @@ vec, svd, norm, km, topic_names, best_k, sil_score = fit_topic_model(
 )
 
 
-@st.fragment(run_every=("10s" if is_demo else "300s") if live else None)
+@st.fragment(run_every=("10s" if is_demo else "300s") if (live and not st.session_state.get("explorer_open", False)) else None)
 def dashboard() -> None:
+    in_explorer = bool(st.session_state.get("explorer_open", False))
     force_refresh = st.session_state.pop("force_refresh", False)
     if is_demo:
-        if live or force_refresh:
+        if (live and not in_explorer) or force_refresh:
             add_demo_live_posts(int(np.random.randint(1, 4)))
         df_full = st.session_state.demo_df
         checked_ts = now_ist()
     else:
         df_full = st.session_state.real_df
-        need_initial = live and not st.session_state.get("did_initial_fetch", False)
+        need_initial = live and not in_explorer and not st.session_state.get("did_initial_fetch", False)
         last_chk = st.session_state.get("last_checked_ist")
-        need_periodic = live and last_chk is not None and (now_ist() - last_chk).total_seconds() >= 295
+        need_periodic = live and not in_explorer and last_chk is not None and (now_ist() - last_chk).total_seconds() >= 295
         if force_refresh or need_initial or need_periodic:
             st.session_state.did_initial_fetch = True
-            last_utc = int(df_full["created_utc"].max())
-            post_meta = df_full[df_full["item_type"] == "post"][["post_id", "campus", "programme", "flair"]]
+            p_rows = df_full[df_full["item_type"] == "post"]
+            c_rows = df_full[df_full["item_type"] == "comment"]
+            last_post_utc = int(p_rows["created_utc"].max()) if not p_rows.empty else int(df_full["created_utc"].max())
+            last_comment_utc = int(c_rows["created_utc"].max()) if not c_rows.empty else last_post_utc
+            post_meta = p_rows[["post_id", "campus", "programme", "flair"]]
             new_items, err, shared_chk, shared_ok, catching_up, retry_min = fetch_live_updates_shared(
-                last_utc, post_meta=post_meta, force=force_refresh
+                last_post_utc, post_meta=post_meta, force=force_refresh, after_comments_utc=last_comment_utc
             )
             is_cooldown = isinstance(err, str) and err.startswith("Checked ")
             if is_cooldown:
@@ -671,6 +795,12 @@ def dashboard() -> None:
     df["topic"] = assign_topics(df, vec, svd, norm, km, topic_names)
     df = reply_stats(df)
     df["mood"] = pd.cut(df.polarity, [-2, -0.05, 0.05, 2], labels=["Negative", "Neutral", "Positive"])
+    posts_df = df[df.item_type == "post"] if "item_type" in df.columns else df
+
+    if in_explorer:
+        render_posts_explorer(df, posts_df)
+        return
+
     ref_ts = df.ts.max()
     lc = lifecycle(df, ref_ts)
 
@@ -726,9 +856,19 @@ def dashboard() -> None:
             err_str = f"{err_str.rstrip('.')} — retrying in {next_min} min."
         st.info(f"{err_str}{ok_txt}")
 
+    comments_df = df[df.item_type == "comment"] if "item_type" in df.columns else pd.DataFrame()
+    newest_comment_ts = comments_df["ts"].max() if not comments_df.empty else None
+    if newest_comment_ts is not None and not posts_df.empty:
+        complete_posts = posts_df[posts_df["ts"] <= newest_comment_ts]
+        if complete_posts.empty:
+            complete_posts = posts_df
+        excluded_new_posts = int((posts_df["ts"] > newest_comment_ts).sum())
+    else:
+        complete_posts = posts_df
+        excluded_new_posts = 0
+
     last_h = int((df.ts > now_ts - pd.Timedelta(hours=1)).sum())
-    posts_df = df[df.item_type == "post"] if "item_type" in df.columns else df
-    reply_rate = f"{(posts_df.replies > 0).mean():.0%}" if not posts_df.empty else "N/A"
+    reply_rate = f"{(complete_posts.replies > 0).mean():.0%}" if not complete_posts.empty else "N/A"
     avg_mood = f"{df.polarity.mean():+.2f}"
 
     st.markdown(
@@ -795,7 +935,11 @@ def dashboard() -> None:
             st.markdown("".join(rows_html), unsafe_allow_html=True)
 
         with st.container(border=True):
-            st.markdown("<div class='cn-card-title'>Latest activity (posts)</div>", unsafe_allow_html=True)
+            hc1, hc2 = st.columns([2, 1])
+            hc1.markdown("<div class='cn-card-title'>Latest activity (posts)</div>", unsafe_allow_html=True)
+            if hc2.button("Open full view", key="open_explorer", use_container_width=True):
+                st.session_state.explorer_open = True
+                st.rerun()
             latest_items = posts_df.sort_values("ts", ascending=False).head(5)
             feed_html = []
             for _, lrow in latest_items.iterrows():
@@ -984,15 +1128,20 @@ def dashboard() -> None:
 
     with tabs[3]:
         st.markdown("<div class='cn-sec-title'>Conversation health</div>", unsafe_allow_html=True)
-        q = posts_df[posts_df.is_question]
+        if excluded_new_posts > 0 and newest_comment_ts is not None:
+            st.caption(
+                f"Reply stats exclude {excluded_new_posts} post(s) newer than the newest loaded comment "
+                f"({newest_comment_ts:%d %b %I:%M %p} IST) so incomplete threads don't bias them."
+            )
+        q = complete_posts[complete_posts.is_question]
         c = st.columns(3)
         c[0].metric("Unanswered questions", f"{(q.replies == 0).mean():.0%}" if not q.empty else "N/A")
-        med_rep = posts_df.first_reply_min.median()
+        med_rep = complete_posts.first_reply_min.median()
         c[1].metric("Median first reply", f"{med_rep:.0f} min" if pd.notna(med_rep) else "N/A")
         top = df.user_id.value_counts()
         c[2].metric("Top 10% users' share", f"{top.head(max(1, len(top) // 10)).sum() / len(df):.0%}")
         a, b = st.columns(2)
-        rep_vals = posts_df.dropna(subset=["first_reply_min"]).query("first_reply_min < 600")
+        rep_vals = complete_posts.dropna(subset=["first_reply_min"]).query("first_reply_min < 600")
         if not rep_vals.empty:
             fig_hist = px.histogram(
                 rep_vals, x="first_reply_min", nbins=35, color_discrete_sequence=[ACCENT_MID],

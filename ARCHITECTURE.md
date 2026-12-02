@@ -43,7 +43,8 @@
 - `infer_programme(text)` — Checks text against keyword patterns (BBA, BCom, BCA, MCA, Law, etc.) to guess the student's academic programme. **In:** text string. **Out:** programme label or `"Unspecified"`.
 - `_norm_id(raw_id, prefix)` — Adds Reddit's standard `t3_` (post) or `t1_` (comment) prefix if missing so parent-child reply links always match. **In:** raw ID, prefix. **Out:** normalized ID string or `None`.
 - `redact_pii(text)` — Replaces emails, URLs, phone numbers, 10+ digit numbers, register numbers, and `u/`/`@` handles with `[email]`, `[url]`, `[phone]`, `[id]`, `[handle]` so no PII reaches the dashboard. **In:** text string. **Out:** redacted string.
-- `mask_profanity(text)` / `format_excerpt(text, max_chars)` — Display-only masking of a curated English + Hinglish profanity list (`f***`), truncating excerpts to ~100 chars and hiding posts with >2 masked words (`[post hidden: profanity]`) without modifying stored data or analysis. **In:** text string. **Out:** masked excerpt string.
+- `format_full_post(text, mask)` — Returns full post/comment text for the Posts explorer, optionally applying display-only profanity masking (`[post hidden: profanity]` when >2 masked words). **In:** text string, bool. **Out:** string.
+- `build_comment_tree(df, root_post_id, max_depth)` — Builds an oldest-first, depth-indented (up to 3 levels) reply thread for a post using `reply_to`, labelling commenters `Commenter A/B/C` per thread without exposing `user_id` hashes. **In:** DataFrame, root post ID. **Out:** list of comment dicts.
 - `_clean_text(s)` — Strips whitespace, turns `[deleted]`/`[removed]`/`NaN` into an empty string, and runs `redact_pii`. **In:** raw cell value. **Out:** clean redacted string.
 - `normalize_posts(raw, salt)` — Filters out deleted authors/empty posts, converts UTC timestamps to naive IST, hashes users, and computes sentiment and programme. **In:** raw posts DataFrame. **Out:** dashboard-schema DataFrame.
 - `normalize_comments(raw, post_meta, salt)` — Does the same for comments, links `reply_to` to parent IDs, and inherits the parent post's programme/flair if the comment didn't mention one. **In:** raw comments DataFrame + optional posts metadata. **Out:** dashboard-schema DataFrame.
@@ -141,6 +142,12 @@ Let's trace real `r/ChristUniversity` post **`1w3k0x4`** from `data/posts.parque
 - **Two cache layers:**
   - `@st.cache_data`: Caches `load_archive_data()` (keyed by Parquet file mtime) and Google News RSS (`ttl=300`).
   - `@st.cache_resource`: Caches the fitted TF-IDF + LSA(50) + KMeans model once from the snapshot (keyed by `topic_refit_n`, so it only refits when `"Re-fit topics"` is clicked).
+
+### Persistence & Restart Behaviour
+- **GitHub snapshot (disk):** `data/posts.parquet` and `data/comments.parquet` are read-only at runtime. The app **never** writes back to Parquet files or GitHub.
+- **Server memory (process-wide):** `_SHARED_LIVE_STATE` (protected by `threading.Lock`) holds the 5-minute fetch timestamp, backoff state, and any live items fetched since server boot; `@st.cache_data` caches the Parquet load and network graph; `@st.cache_resource` caches the fitted topic model.
+- **Session memory (`st.session_state`):** Holds `real_df` (snapshot + live-merged items for that session), explorer page/filters, and `topic_refit_n`.
+- **On server restart:** All server and session memory resets cleanly back to the committed GitHub Parquet snapshot, and live updates resume from the snapshot's latest `created_utc`.
 
 ### Content and Privacy Note
 - Usernames are salted-hashed (`u_<12 hex>`), and profanity masking (`mask_profanity` / `format_excerpt`) is display-only so it never alters topic clustering or VADER sentiment. A curated word list has limits (novel slang/typos may not match), and displayed excerpts are public Reddit text that may be searchable.

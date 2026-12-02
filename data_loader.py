@@ -113,6 +113,75 @@ def format_excerpt(text: str, max_chars: int = 100) -> str:
         return masked
     return masked[: max_chars - 1].rstrip() + "…"
 
+
+def format_full_post(text: str, mask: bool = False) -> str:
+    """Return full text, optionally masking profanity (and hiding >2 masked words) for display only."""
+    raw = str(text)
+    if not mask:
+        return raw
+    masked, n_hits = _PROFANITY_RE.subn(lambda m: m.group(0)[0] + "*" * (len(m.group(0)) - 1), raw)
+    if n_hits > 2:
+        return "[post hidden: profanity]"
+    return masked
+
+
+def _commenter_label(idx: int) -> str:
+    """Convert 0-based index to Commenter A, B, ..., Z, AA, ..."""
+    letters = []
+    n = idx
+    while True:
+        letters.append(chr(ord("A") + (n % 26)))
+        n = n // 26 - 1
+        if n < 0:
+            break
+    return "Commenter " + "".join(reversed(letters))
+
+
+def build_comment_tree(df: pd.DataFrame, root_post_id: str, max_depth: int = 3) -> list[dict[str, Any]]:
+    """Build an oldest-first, depth-indented comment thread for `root_post_id` with anonymised labels."""
+    if df.empty or "reply_to" not in df.columns:
+        return []
+    comments = df[df["reply_to"].notna()].copy()
+    if comments.empty:
+        return []
+
+    children_by_parent: dict[str, list[dict[str, Any]]] = {}
+    for _, row in comments.sort_values("ts", ascending=True).iterrows():
+        pid = str(row["reply_to"])
+        children_by_parent.setdefault(pid, []).append({
+            "post_id": str(row["post_id"]),
+            "ts": row["ts"],
+            "user_id": str(row["user_id"]),
+            "text": str(row["text"]),
+            "score": int(row.get("score", 0)),
+        })
+
+    out: list[dict[str, Any]] = []
+    user_labels: dict[str, str] = {}
+    visited: set[str] = {root_post_id}
+
+    def _walk(parent_id: str, depth: int) -> None:
+        for item in children_by_parent.get(parent_id, []):
+            cid = item["post_id"]
+            if cid in visited:
+                continue
+            visited.add(cid)
+            uid = item["user_id"]
+            if uid not in user_labels:
+                user_labels[uid] = _commenter_label(len(user_labels))
+            out.append({
+                "post_id": cid,
+                "ts": item["ts"],
+                "label": user_labels[uid],
+                "depth": min(depth, max_depth),
+                "text": item["text"],
+                "score": item["score"],
+            })
+            _walk(cid, depth + 1)
+
+    _walk(root_post_id, 0)
+    return out
+
 PII_RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[email]"),
     (re.compile(r"https?://\S+|www\.\S+", re.I), "[url]"),
@@ -470,13 +539,15 @@ def reset_live_cache() -> None:
 
 
 def fetch_live_updates_shared(
-    after_utc: int,
+    after_posts_utc: int,
     post_meta: pd.DataFrame | None = None,
     force: bool = False,
+    after_comments_utc: int | None = None,
 ) -> tuple[pd.DataFrame, str | None, pd.Timestamp | None, pd.Timestamp | None, bool, int]:
-    """Shared 5-min cache + 30s cooldown + backoff. Returns (items, err, checked_ist, ok_ist, catching_up, retry_min)."""
+    """Shared 5-min cache + 30s cooldown + backoff. Uses separate cursors for posts and comments."""
     if os.environ.get("CHRISTNET_DISABLE_LIVE") == "1":
         return pd.DataFrame(), None, now_ist(), None, False, 5
+    c_after = after_comments_utc if after_comments_utc is not None else after_posts_utc
     with _LIVE_LOCK:
         now_m = time.monotonic()
         last_m = float(_SHARED_LIVE_STATE["last_fetch_mono"])
@@ -516,7 +587,9 @@ def fetch_live_updates_shared(
                 rem_min,
             )
 
-        items, err, catching_up = fetch_live_updates(after_utc, post_meta=post_meta, return_status=True)
+        items, err, catching_up = fetch_live_updates(
+            after_posts_utc, post_meta=post_meta, return_status=True, after_comments_utc=c_after
+        )
         now_m_after = time.monotonic()
         checked = now_ist()
         _SHARED_LIVE_STATE["last_fetch_mono"] = now_m_after
@@ -597,18 +670,20 @@ def _paginate_live_kind(
 
 
 def fetch_live_updates(
-    after_utc: int,
+    after_posts_utc: int,
     post_meta: pd.DataFrame | None = None,
     return_status: bool = False,
+    after_comments_utc: int | None = None,
 ) -> tuple[pd.DataFrame, str | None] | tuple[pd.DataFrame, str | None, bool]:
-    """Poll Arctic Shift oldest-first in small pages within ~10s total."""
+    """Poll Arctic Shift oldest-first in small pages with separate cursors for posts and comments."""
     if os.environ.get("CHRISTNET_DISABLE_LIVE") == "1":
         return (pd.DataFrame(), None, False) if return_status else (pd.DataFrame(), None)
     t_start = time.monotonic()
-    p_rows, p_err, p_more = _paginate_live_kind("posts", after_utc, t_start, budget_sec=5.5)
+    c_after = after_comments_utc if after_comments_utc is not None else after_posts_utc
+    p_rows, p_err, p_more = _paginate_live_kind("posts", after_posts_utc, t_start, budget_sec=5.5)
     c_rows, c_err, c_more = ([], None, False)
     if not p_err and (time.monotonic() - t_start) < 8.5:
-        c_rows, c_err, c_more = _paginate_live_kind("comments", after_utc, t_start, budget_sec=9.5)
+        c_rows, c_err, c_more = _paginate_live_kind("comments", c_after, t_start, budget_sec=9.5)
 
     try:
         posts = normalize_posts(pd.DataFrame(p_rows)) if p_rows else pd.DataFrame()

@@ -47,7 +47,7 @@ ChristNet is an independent, **read-only student analytics dashboard** (not a so
 - Public `r/ChristUniversity` data only; `[deleted]`/`[removed]` authors are dropped.
 - All usernames are salted-hashed (`u_<12 hex>`) before storage or display (`HASH_SALT` in `.streamlit/secrets.toml`, never committed; random per-session salt if unset).
 - Text columns are scrubbed for PII (`[email]`, `[url]`, `[phone]`, `[id]`, `[handle]`) in both the committed snapshots and live/uploaded ingestion.
-- **Display-only profanity masking:** `mask_profanity()` / `format_excerpt()` masks a small curated English + Hinglish word list at display time (~100-char snippets; posts with >2 masked words show `[post hidden: profanity]`) without altering stored data, topics, or sentiment scores. Word lists have limits (misspellings or novel slang can slip through), and displayed excerpts come from public Reddit posts so they may still be searchable.
+- **Display-only profanity masking & Posts explorer:** `mask_profanity()` / `format_excerpt()` masks a small curated English + Hinglish word list on dashboard previews (~100-char snippets; >2 masked words show `[post hidden: profanity]`) without altering stored data, topics, or sentiment scores. The full-screen **Posts explorer** shows original public Reddit text (with an optional `"Mask strong language"` switch defaulting OFF and commenters labelled `Commenter A/B/C` — never usernames or hashes). Redaction (`[email]`, `[url]`, `[phone]`, `[id]`, `[handle]`) is applied at ingestion; masking is display-level only, word lists have limits, and displayed excerpts are public Reddit text that may still be searchable.
 
 ---
 

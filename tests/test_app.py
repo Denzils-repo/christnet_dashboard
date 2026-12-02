@@ -16,9 +16,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from data_loader import (  # noqa: E402
+    build_comment_tree,
     fetch_live_updates,
     fetch_live_updates_shared,
     format_excerpt,
+    format_full_post,
     mask_profanity,
     now_ist,
     reset_live_cache,
@@ -145,7 +147,7 @@ def test_live_item_redacted_and_hashed():
         return _Resp()
 
     with patch("data_loader.requests.get", side_effect=_mock_fake_get):
-        df, err = fetch_live_updates(after_utc=0)
+        df, err = fetch_live_updates(0)
         assert err is None
         assert len(df) == 1
         row = df.iloc[0]
@@ -202,7 +204,7 @@ def test_catchup_3day_gap_slow_api():
 
     with patch("data_loader.requests.get", side_effect=_mock_slow_api):
         # First check: should fetch pages oldest-first within budget and flag catching_up=True
-        df1, err1, _, _, catching_up1, _ = fetch_live_updates_shared(after_utc=three_days_ago, force=True)
+        df1, err1, _, _, catching_up1, _ = fetch_live_updates_shared(three_days_ago, force=True)
         assert err1 is None
         assert not df1.empty
         assert catching_up1 is True or len(df1) == 25
@@ -235,6 +237,114 @@ def test_mask_profanity_and_excerpts():
     print("PASS: test_mask_profanity_and_excerpts")
 
 
+def test_comment_tree_and_posts_explorer():
+    # 1. Unit test build_comment_tree: attaches replies to right parent, oldest-first, depth<=3, Commenter A/B
+    base = pd.Timestamp("2026-11-29 10:00:00")
+    tdf = pd.DataFrame([
+        {"post_id": "t3_p1", "ts": base, "user_id": "u_aaaa11112222", "text": "Post 1", "reply_to": None, "score": 5},
+        {"post_id": "t1_c1", "ts": base + pd.Timedelta(minutes=10), "user_id": "u_bbbb11112222", "text": "Reply 1", "reply_to": "t3_p1", "score": 2},
+        {"post_id": "t1_c2", "ts": base + pd.Timedelta(minutes=20), "user_id": "u_cccc11112222", "text": "Nested 1", "reply_to": "t1_c1", "score": 1},
+        {"post_id": "t1_c3", "ts": base + pd.Timedelta(minutes=30), "user_id": "u_bbbb11112222", "text": "Nested 2", "reply_to": "t1_c2", "score": 1},
+        {"post_id": "t3_p2", "ts": base + pd.Timedelta(minutes=5), "user_id": "u_dddd11112222", "text": "Other post", "reply_to": None, "score": 3},
+        {"post_id": "t1_c4", "ts": base + pd.Timedelta(minutes=15), "user_id": "u_eeee11112222", "text": "Other reply", "reply_to": "t3_p2", "score": 1},
+    ])
+    tree = build_comment_tree(tdf, "t3_p1", max_depth=3)
+    assert [c["post_id"] for c in tree] == ["t1_c1", "t1_c2", "t1_c3"], f"Wrong thread: {tree}"
+    assert [c["depth"] for c in tree] == [0, 1, 2]
+    assert [c["label"] for c in tree] == ["Commenter A", "Commenter B", "Commenter A"]
+
+    # 2. AppTest explorer: warning, pagination, filter reset, mask toggle off->on, no user_id hashes, polarity unchanged
+    os.environ["CHRISTNET_DISABLE_LIVE"] = "1"
+    os.environ.pop("CHRISTNET_PREVIEW", None)
+    try:
+        at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=45)
+        at.run()
+        assert not at.exception
+        # Preview tab must NOT appear when CHRISTNET_PREVIEW != 1
+        assert "Masking preview" not in [t.label for t in at.tabs]
+
+        # Open Posts explorer
+        open_btn = next(b for b in at.button if b.label == "Open full view")
+        open_btn.click().run()
+        assert not at.exception
+        warn_txt = " ".join(w.value for w in at.warning)
+        assert "original Reddit text" in warn_txt and "Previews on the dashboard are masked" in warn_txt
+
+        # Switch defaults OFF
+        mask_tog = next(t for t in at.toggle if t.label == "Mask strong language")
+        assert mask_tog.value is False
+
+        # Pagination: Next -> Page 2, then filter change resets to Page 1
+        next_btn = next(b for b in at.button if b.label == "Next")
+        next_btn.click().run()
+        assert "Page <strong>2</strong>" in " ".join(m.value for m in at.markdown)
+        q_box = next(ti for ti in at.text_input if ti.label == "Text search")
+        q_box.set_value("attendance").run()
+        assert "Page <strong>1</strong>" in " ".join(m.value for m in at.markdown)
+
+        # No user_id hashes anywhere in rendered explorer text
+        all_rendered = " ".join(m.value for m in at.markdown) + " ".join(t.value for t in at.text)
+        assert not re.search(r"\bu_[0-9a-f]{12}\b", all_rendered), "Raw user_id hash leaked in explorer!"
+
+        # Toggle mask ON: no exception and polarity unchanged
+        pol_before = at.session_state.real_df["polarity"].tolist()
+        mask_tog = next(t for t in at.toggle if t.label == "Mask strong language")
+        mask_tog.set_value(True).run()
+        assert not at.exception
+        pol_after = at.session_state.real_df["polarity"].tolist()
+        assert pol_before == pol_after
+
+        # Back to dashboard + Demo mode check
+        back_btn = next(b for b in at.button if b.label == "Back to dashboard")
+        back_btn.click().run()
+        at.sidebar.radio[0].set_value("Demo (synthetic)").run()
+        assert not at.exception
+    finally:
+        os.environ.pop("CHRISTNET_DISABLE_LIVE", None)
+    print("PASS: test_comment_tree_and_posts_explorer")
+
+
+def test_separate_post_comment_cursors():
+    """Snapshot with posts ahead of comments must query comments from the comment cursor, not post cursor."""
+    reset_live_cache()
+    t_post = 1795942000
+    t_comment = t_post - 3600
+    seen_afters: dict[str, list[int]] = {"posts": [], "comments": []}
+    gap_comment = {
+        "id": "gapc01",
+        "created_utc": t_comment + 600,
+        "author": "GapCommenter",
+        "body": "Reply in the gap",
+        "score": 1,
+        "subreddit": "ChristUniversity",
+        "link_id": "t3_1y8a3j0",
+        "parent_id": "t3_1y8a3j0",
+    }
+
+    def _mock_cursor_api(url, params=None, *args, **kwargs):
+        after = int((params or {}).get("after", 0))
+        if "posts" in url:
+            seen_afters["posts"].append(after)
+            batch = []
+        else:
+            seen_afters["comments"].append(after)
+            batch = [gap_comment] if after == t_comment else []
+
+        class _Resp:
+            status_code = 200
+            def raise_for_status(self): pass
+            def json(self): return {"data": batch}
+        return _Resp()
+
+    with patch("data_loader.requests.get", side_effect=_mock_cursor_api):
+        df, err, _, _, _, _ = fetch_live_updates_shared(t_post, force=True, after_comments_utc=t_comment)
+        assert err is None
+        assert seen_afters["posts"] == [t_post]
+        assert seen_afters["comments"] == [t_comment]
+        assert len(df) == 1 and df.iloc[0]["post_id"] == "t1_gapc01"
+    print("PASS: test_separate_post_comment_cursors")
+
+
 if __name__ == "__main__":
     test_open_refresh_cooldown_and_shared_sessions()
     test_real_api_timeout_fallback()
@@ -243,4 +353,6 @@ if __name__ == "__main__":
     test_live_item_redacted_and_hashed()
     test_catchup_3day_gap_slow_api()
     test_mask_profanity_and_excerpts()
+    test_comment_tree_and_posts_explorer()
+    test_separate_post_comment_cursors()
     print("ALL TESTS PASSED!")
